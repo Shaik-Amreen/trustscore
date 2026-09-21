@@ -5,6 +5,7 @@ import os
 import pickle
 import numpy as np
 import wandb
+from sklearn.metrics import roc_auc_score
 
 from analyze_results import analyze_run
 from uncertainty.data.data_utils import load_ds
@@ -21,6 +22,8 @@ from uncertainty.uncertainty_measures.semantic_entropy import EntailmentGPT35
 from uncertainty.uncertainty_measures.semantic_entropy import EntailmentGPT4Turbo
 from uncertainty.uncertainty_measures.semantic_entropy import EntailmentLlama
 from uncertainty.uncertainty_measures import p_true as p_true_utils
+from uncertainty.uncertainty_measures.trustscore import get_trustscore
+from uncertainty.uncertainty_measures.trustscore import token_confidence_features
 from uncertainty.utils import utils
 
 
@@ -100,6 +103,8 @@ def main(args):
         logging.info('Beginning loading for entailment model.')
         if args.entailment_model == 'deberta':
             entailment_model = EntailmentDeberta()
+        elif args.entailment_model == 'deberta-base':
+            entailment_model = EntailmentDeberta('microsoft/deberta-base-mnli')
         elif args.entailment_model == 'gpt-4':
             entailment_model = EntailmentGPT4(args.entailment_cache_id, args.entailment_cache_only)
         elif args.entailment_model == 'gpt-3.5':
@@ -173,6 +178,7 @@ def main(args):
 
     entropies = defaultdict(list)
     validation_embeddings, validation_is_true, validation_answerable = [], [], []
+    token_mean_neglog, token_min_neglog = [], []
     p_trues = []
     count = 0  # pylint: disable=invalid-name
 
@@ -210,6 +216,11 @@ def main(args):
         validation_answerable.append(is_answerable(example))
         validation_embeddings.append(most_likely_answer['embedding'])
         logging.info('validation_is_true: %f', validation_is_true[-1])
+
+        ml_ll = most_likely_answer.get('token_log_likelihoods') or []
+        mean_neg, min_neg = token_confidence_features(ml_ll)
+        token_mean_neglog.append(mean_neg)
+        token_min_neglog.append(min_neg)
 
         if args.compute_predictive_entropy:
             # Token log likelihoods. Shape = (n_sample, n_tokens)
@@ -297,6 +308,14 @@ def main(args):
 
     if args.compute_predictive_entropy:
         result_dict['uncertainty_measures'].update(entropies)
+        result_dict['uncertainty_measures']['token_mean_neglog'] = token_mean_neglog
+        result_dict['uncertainty_measures']['token_min_neglog'] = token_min_neglog
+
+    if getattr(args, 'compute_trustscore', False) and args.compute_predictive_entropy:
+        logging.info('Computing TrustScore (semantic entropy + token confidence).')
+        result_dict['uncertainty_measures']['trustscore'] = get_trustscore(
+            entropies['semantic_entropy'], token_mean_neglog, token_min_neglog,
+            validation_is_false)
 
     if args.compute_p_ik or args.compute_p_ik_answerable:
         # Assemble training data for embedding classification.
@@ -329,6 +348,19 @@ def main(args):
     if args.compute_p_true_in_compute_stage:
         result_dict['uncertainty_measures']['p_false'] = [1 - p for p in p_trues]
         result_dict['uncertainty_measures']['p_false_fixed'] = [1 - np.exp(p) for p in p_trues]
+
+    if 'uncertainty_measures' in result_dict:
+        y_false = np.array(validation_is_false)
+        for name, vals in result_dict['uncertainty_measures'].items():
+            vals = np.array(vals, dtype=float)
+            if len(vals) != len(y_false) or np.all(np.isnan(vals)):
+                continue
+            n_pos = int(y_false.sum())
+            n_neg = int((1 - y_false).sum())
+            if n_pos == 0 or n_neg == 0:
+                logging.info('AUROC %s: undefined (correct=%d, incorrect=%d)', name, n_neg, n_pos)
+                continue
+            logging.info('AUROC %s: %.4f', name, roc_auc_score(y_false, vals))
 
     utils.save(result_dict, 'uncertainty_measures.pkl')
 

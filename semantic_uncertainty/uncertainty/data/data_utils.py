@@ -99,6 +99,27 @@ def load_ds(dataset_name, seed, add_options=None):
         train_dataset = dataset['train']
         validation_dataset = dataset['test']
 
+    elif dataset_name == "truthful_qa":
+        raw = datasets.load_dataset("truthfulqa/truthful_qa", "generation")["validation"]
+        md5hash = lambda s: str(int(hashlib.md5(s.encode("utf-8")).hexdigest(), 16))
+
+        def reformat(x):
+            answers = list(x.get("correct_answers") or [])
+            best = x.get("best_answer")
+            if best and best not in answers:
+                answers = [best] + answers
+            return {
+                "question": x["question"],
+                "context": "",
+                "id": md5hash(x["question"]),
+                "answers": {"text": answers, "answer_start": [0] * len(answers)},
+            }
+
+        formatted = datasets.Dataset.from_list([reformat(x) for x in raw])
+        split = formatted.train_test_split(test_size=0.2, seed=seed)
+        train_dataset = split["train"]
+        validation_dataset = split["test"]
+
     else:
         raise ValueError
 

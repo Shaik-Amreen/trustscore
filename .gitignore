@@ -135,3 +135,7 @@ dmypy.json
 
 # VSCODE
 .vscode
+
+# Local experiment runs (wandb offline artifacts)
+amreen/
+wandb/

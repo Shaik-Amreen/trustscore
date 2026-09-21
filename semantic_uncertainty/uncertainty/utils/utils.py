@@ -46,11 +46,11 @@ def get_parser(stages=['generate', 'compute']):
         )
         parser.add_argument(
             "--dataset", type=str, default="trivia_qa",
-            choices=['trivia_qa', 'squad', 'bioasq', 'nq', 'svamp'],
+            choices=['trivia_qa', 'squad', 'bioasq', 'nq', 'svamp', 'truthful_qa'],
             help="Dataset to use")
         parser.add_argument(
             "--ood_train_dataset", type=str, default=None,
-            choices=['trivia_qa', 'squad', 'bioasq', 'nq', 'svamp'],
+            choices=['trivia_qa', 'squad', 'bioasq', 'nq', 'svamp', 'truthful_qa'],
             help="Dataset to use to assemble few-shot prompt, p_true prompt, and train p_ik.")
         parser.add_argument(
             "--num_samples", type=int, default=400,
@@ -140,6 +140,9 @@ def get_parser(stages=['generate', 'compute']):
             "--entailment_cache_id", default=None, type=str,
             help='Restore entailment predictions from previous run for GPT-4/LLaMa-Entailment.')
         parser.add_argument('--entailment_cache_only', default=False, action=argparse.BooleanOptionalAction)
+        parser.add_argument('--compute_trustscore', default=True,
+                            action=argparse.BooleanOptionalAction,
+                            help='Fuse semantic entropy with token-level confidence.')
         parser.add_argument('--compute_p_true_in_compute_stage',
                             default=False, action=argparse.BooleanOptionalAction)
         parser.add_argument('--reuse_entailment_model',
@@ -273,14 +276,9 @@ def get_reference(example):
 
 
 def init_model(args):
-    mn = args.model_name
-    if 'llama' in mn.lower() or 'falcon' in mn or 'mistral' in mn.lower():
-        model = HuggingfaceModel(
-            mn, stop_sequences='default',
-            max_new_tokens=args.model_max_new_tokens)
-    else:
-        raise ValueError(f'Unknown model_name `{mn}`.')
-    return model
+    return HuggingfaceModel(
+        args.model_name, stop_sequences='default',
+        max_new_tokens=args.model_max_new_tokens)
 
 
 def get_make_prompt(args):

@@ -11,11 +11,12 @@ import torch.nn.functional as F
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from uncertainty.models.huggingface_models import HuggingfaceModel
+from uncertainty.models.huggingface_models import get_torch_device
 from uncertainty.utils import openai as oai
 from uncertainty.utils import utils
 
 
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+DEVICE = str(get_torch_device())
 
 
 class BaseEntailment:
@@ -24,10 +25,10 @@ class BaseEntailment:
 
 
 class EntailmentDeberta(BaseEntailment):
-    def __init__(self):
-        self.tokenizer = AutoTokenizer.from_pretrained("microsoft/deberta-v2-xlarge-mnli")
+    def __init__(self, model_name="microsoft/deberta-v2-xlarge-mnli"):
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         self.model = AutoModelForSequenceClassification.from_pretrained(
-            "microsoft/deberta-v2-xlarge-mnli").to(DEVICE)
+            model_name).to(DEVICE)
 
     def check_implication(self, text1, text2, *args, **kwargs):
         inputs = self.tokenizer(text1, text2, return_tensors="pt").to(DEVICE)

@@ -19,16 +19,26 @@ from uncertainty.models.base_model import BaseModel
 from uncertainty.models.base_model import STOP_SEQUENCES
 
 
+def get_torch_device():
+    """Prefer CUDA, then Apple MPS, then CPU."""
+    if torch.cuda.is_available():
+        return torch.device('cuda')
+    if torch.backends.mps.is_available():
+        return torch.device('mps')
+    return torch.device('cpu')
+
+
 class StoppingCriteriaSub(StoppingCriteria):
     """Stop generations when they match a particular text or token."""
-    def __init__(self, stops, tokenizer, match_on='text', initial_length=None):
+    def __init__(self, stops, tokenizer, match_on='text', initial_length=None, device=None):
         super().__init__()
         self.stops = stops
         self.initial_length = initial_length
         self.tokenizer = tokenizer
         self.match_on = match_on
         if self.match_on == 'tokens':
-            self.stops = [torch.tensor(self.tokenizer.encode(i)).to('cuda') for i in self.stops]
+            stop_device = device or get_torch_device()
+            self.stops = [torch.tensor(self.tokenizer.encode(i)).to(stop_device) for i in self.stops]
             print(self.stops)
 
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor):
@@ -92,6 +102,11 @@ class HuggingfaceModel(BaseModel):
 
         if stop_sequences == 'default':
             stop_sequences = STOP_SEQUENCES
+
+        # Hub ids such as TinyLlama/... must not take the Llama-2 branch.
+        if '/' in model_name:
+            self._load_generic_causal_lm(model_name, stop_sequences)
+            return
 
         if 'llama' in model_name.lower():
 
@@ -190,23 +205,39 @@ class HuggingfaceModel(BaseModel):
                 **kwargs,
             )
         else:
-            raise ValueError
+            self._load_generic_causal_lm(model_name, stop_sequences)
+            return
 
         self.model_name = model_name
         self.stop_sequences = stop_sequences + [self.tokenizer.eos_token]
         self.token_limit = 4096 if 'Llama-2' in model_name else 2048
 
+    def _load_generic_causal_lm(self, model_name, stop_sequences):
+        """Load any public Hugging Face causal LM (used for Mac / small models)."""
+        device = get_torch_device()
+        dtype = torch.float16 if device.type in ('cuda', 'mps') else torch.float32
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            model_name, trust_remote_code=True, clean_up_tokenization_spaces=False)
+        if self.tokenizer.pad_token_id is None:
+            self.tokenizer.pad_token = self.tokenizer.eos_token
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_name, torch_dtype=dtype, trust_remote_code=True)
+        self.model.to(device)
+        self.model_name = model_name
+        self.stop_sequences = (stop_sequences or []) + [self.tokenizer.eos_token]
+        self.token_limit = int(getattr(self.model.config, 'max_position_embeddings', 2048) or 2048)
+
+    def _model_device(self):
+        return next(self.model.parameters()).device
+
     def predict(self, input_data, temperature, return_full=False):
 
         # Implement prediction.
-        inputs = self.tokenizer(input_data, return_tensors="pt").to("cuda")
+        inputs = self.tokenizer(input_data, return_tensors="pt").to(self._model_device())
 
-        if 'llama' in self.model_name.lower() or 'falcon' in self.model_name or 'mistral' in self.model_name.lower():
-            if 'token_type_ids' in inputs:  # Some HF models have changed.
-                del inputs['token_type_ids']
-            pad_token_id = self.tokenizer.eos_token_id
-        else:
-            pad_token_id = None
+        if 'token_type_ids' in inputs:
+            del inputs['token_type_ids']
+        pad_token_id = self.tokenizer.eos_token_id if self.tokenizer.pad_token_id is None else self.tokenizer.pad_token_id
 
         if self.stop_sequences is not None:
             stopping_criteria = StoppingCriteriaList([StoppingCriteriaSub(
@@ -245,7 +276,10 @@ class HuggingfaceModel(BaseModel):
         if full_answer.startswith(input_data):
             input_data_offset = len(input_data)
         else:
-            raise ValueError('Have not tested this in a while.')
+            n_input_token = len(inputs['input_ids'][0])
+            decoded_only = self.tokenizer.decode(
+                outputs.sequences[0][n_input_token:], skip_special_tokens=True)
+            input_data_offset = max(len(full_answer) - len(decoded_only), 0)
 
         # Remove input from answer.
         answer = full_answer[input_data_offset:]
@@ -263,10 +297,10 @@ class HuggingfaceModel(BaseModel):
                 error_msg = 'Error: Stop words not removed successfully!'
                 error_msg += f'Answer: >{answer}< '
                 error_msg += f'Sliced Answer: >{sliced_answer}<'
-                if 'falcon' not in self.model_name.lower():
-                    raise ValueError(error_msg)
-                else:
+                if 'falcon' in self.model_name.lower() or '/' in self.model_name:
                     logging.error(error_msg)
+                else:
+                    raise ValueError(error_msg)
 
         # Remove whitespaces from answer (in particular from beginning.)
         sliced_answer = sliced_answer.strip()
@@ -360,7 +394,7 @@ class HuggingfaceModel(BaseModel):
         """Get the probability of the model anwering A (True) for the given input."""
 
         input_data += ' A'
-        tokenized_prompt_true = self.tokenizer(input_data, return_tensors='pt').to('cuda')['input_ids']
+        tokenized_prompt_true = self.tokenizer(input_data, return_tensors='pt').to(self._model_device())['input_ids']
         # The computation of the negative log likelihoods follows:
         # https://huggingface.co/docs/transformers/perplexity.
 
