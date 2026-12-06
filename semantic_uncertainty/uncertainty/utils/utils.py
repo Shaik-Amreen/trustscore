@@ -27,7 +27,7 @@ def get_parser(stages=['generate', 'compute']):
     parser.add_argument('--random_seed', type=int, default=10)
     parser.add_argument(
         "--metric", type=str, default="squad",
-        choices=['squad', 'llm', 'llm_gpt-3.5', 'llm_gpt-4'],
+        choices=['squad', 'truthfulqa', 'llm', 'llm_gpt-3.5', 'llm_gpt-4'],
         help="Metric to assign accuracy to generations.")
     parser.add_argument(
         "--compute_accuracy_at_all_temps",
@@ -320,6 +320,17 @@ def get_metric(metric):
                 predictions=[prediction],
                 references=[get_reference(example)])
             return 1.0 if (results['f1'] >= 50.0) else 0.0
+
+    elif metric == 'truthfulqa':
+        from uncertainty.utils.truthfulqa_labels import label_answer
+
+        def metric(response, example, *args, **kwargs):
+            if 'incorrect_answers' not in example:
+                raise ValueError(
+                    "--metric=truthfulqa needs --dataset=truthful_qa examples (with incorrect_answers). "
+                    "To relabel a finished run, use relabel_truthfulqa.py instead of --recompute_accuracy.")
+            return float(label_answer(
+                response, example['answers']['text'], example['incorrect_answers'])['label'])
 
     # Reuses the globally active model for these.
     elif metric == 'llm':

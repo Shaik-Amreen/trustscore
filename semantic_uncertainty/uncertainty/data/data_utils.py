@@ -113,6 +113,8 @@ def load_ds(dataset_name, seed, add_options=None):
                 "context": "",
                 "id": md5hash(x["question"]),
                 "answers": {"text": answers, "answer_start": [0] * len(answers)},
+                # Kept for --metric=truthfulqa (true vs false reference comparison).
+                "incorrect_answers": list(x.get("incorrect_answers") or []),
             }
 
         formatted = datasets.Dataset.from_list([reformat(x) for x in raw])

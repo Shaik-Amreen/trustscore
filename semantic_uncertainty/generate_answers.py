@@ -11,6 +11,7 @@ import wandb
 
 from uncertainty.data.data_utils import load_ds
 from uncertainty.utils import utils
+from uncertainty.utils.truthfulqa_labels import check_metric
 from uncertainty.uncertainty_measures import p_true as p_true_utils
 from compute_uncertainty_measures import main as main_compute
 
@@ -21,6 +22,7 @@ utils.setup_logger()
 def main(args):
 
     # Setup run.
+    check_metric(args.dataset, args.metric)
     if args.dataset == 'svamp':
         if not args.use_context:
             logging.info('Forcing `use_context=True` for svamp dataset.')
