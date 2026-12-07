@@ -18,6 +18,7 @@ export PYTHONPATH="${ROOT}/semantic_uncertainty:${PYTHONPATH:-}"
 python semantic_uncertainty/generate_answers.py \
   --model_name=TinyLlama/TinyLlama-1.1B-Chat-v1.0 \
   --dataset=truthful_qa \
+  --metric=truthfulqa \
   --num_samples=60 \
   --num_generations=3 \
   --num_few_shot=2 \

@@ -139,3 +139,9 @@ dmypy.json
 # Local experiment runs (wandb offline artifacts)
 amreen/
 wandb/
+
+# Evaluation batches and outputs
+runs/
+eval_out/
+audit.csv
+audit_*.csv
