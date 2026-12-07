@@ -134,7 +134,7 @@ def main():
             ev = [label_answer(r['model_answer'], *tqa.get(r['id'], ([], [])))['label'] for r in hr]
             agree_rule = sum(e == r['new_label'] for e, r in zip(ev, hr)) / n_h
             agree_old = sum(r['old_label'] == r['new_label'] for r in hr) / n_h
-            print(f'  On hand-labelled rows, agreement with you: old squad rule {agree_old:.2f}, '
+            print(f'  On hand-labelled rows, agreement with you: labels stored by the run {agree_old:.2f}, '
                   f'dataset rule {agree_rule:.2f}')
         print(f'  Wrote {RELABELED_FILE} and labels.csv')
 
